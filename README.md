@@ -1,8 +1,10 @@
 # Reader Inbox
 
-Send articles and X posts to the Xteink reader as clean EPUBs.
+Send articles, X posts and selected passages to the Xteink reader.
 
 - `POST /api/save` — link (or a browser-rendered page) → Readability → greyscale-image EPUB → Upstash
+- `POST /api/save` with `{ "input": "shared text or URL" }` — one HTTP(S) URL saves an article and other text saves a highlight. Send `{ "text": "passage", "url": "source URL", "title": "source title", "tags": ["tag"] }` to save a highlight explicitly. The source fields and tags are optional.
+- `GET /api/highlights` — authenticated NDJSON feed for Get New. The Inbox keeps the latest 300 highlights and the reader keeps its own copies.
 - `GET /api/opds` — the inbox as an OPDS catalog (Basic auth, password = `READER_KEY`)
 - `GET /api/epub?id=` — one article
 - `GET /api/articles` — JSON list, for the reader's Sync Articles
@@ -15,8 +17,13 @@ the bundle id `com.evanche.arc-to-reader` (`plutil -insert CFBundleIdentifier ..
 shortcut can open it. It reads the key from
 `~/Library/Application Support/ReaderInbox/reader_key`; the server fetches the page itself.
 
-iPhone + Mac: `tools/make-iphone-shortcut.py <key file> <out> <inbox-url>` builds the "Send to Reader" share-sheet shortcut with the key filled in; sign it with
-`shortcuts sign` and open it on the phone (iCloud Drive works).
+iPhone and Mac use the same **Send to Reader** shortcut. Generate the updated file with
+`tools/make-iphone-shortcut.py <key file> <out> <inbox-url>`, sign it with `shortcuts sign` and import it in Shortcuts
+from iCloud Drive. Select and share a passage to save it as a highlight. Sharing a webpage without a selection
+still saves the full article. On Mac, **Send to Reader** is also available as a Services Quick Action when the app
+offers selected text to Services. Apps that only offer Copy can use **Paste a highlight** on the Inbox setup page.
+Run **Get New** on the reader with compatible firmware, then open **Highlights → Sent highlights**. Long-press a
+sent passage to delete the local copy.
 
 X links go through FxTwitter's public API (x.com pages are an empty shell without a login).
 

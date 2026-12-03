@@ -1,55 +1,113 @@
-# Builds the "Send to Reader" share-sheet shortcut (iPhone + Mac) with the key baked in.
-#   python3 tools/make-iphone-shortcut.py ~/Library/Application\ Support/ReaderInbox/reader_key unsigned.shortcut https://<your-inbox>.vercel.app
-#   shortcuts sign --mode people-who-know-me --input unsigned.shortcut --output "Send to Reader.shortcut"
-# The signed file opens on any device on the same Apple ID (e.g. from iCloud Drive). Never commit it: it holds the key.
-#
-# Shortcut Input must be referenced as a text token: a bare WFTextTokenAttachment in Get URLs' WFInput imports as
-# an empty "Input" slot and every send arrives with no link. Run with nothing shared (Spotlight on the Mac), it
-# opens Arc to Reader (tools/arc-to-reader.js), which sends Arc's current tab instead.
-import plistlib, sys, uuid
-if len(sys.argv) != 4: sys.exit("usage: make-iphone-shortcut.py <reader_key file> <out.shortcut> https://<your-inbox>.vercel.app")
-key = open(sys.argv[1]).read().strip()
-SAVE = sys.argv[3].rstrip("/") + "/api/save"
-def U(): return str(uuid.uuid4()).upper()
-EXT = {"Type": "ExtensionInput"}
-def text(s): return {"Value": {"string": s, "attachmentsByRange": {}}, "WFSerializationType": "WFTextTokenString"}
-def tok(*parts):
-    s, ranges = "", {}
-    for p in parts:
-        if isinstance(p, str): s += p
-        else: ranges["{%d, 1}" % len(s)] = p; s += "￼"
-    return {"Value": {"string": s, "attachmentsByRange": ranges}, "WFSerializationType": "WFTextTokenString"}
-def out(u, name): return {"Type": "ActionOutput", "OutputUUID": u, "OutputName": name}
-def out_var(u, name): return {"Value": out(u, name), "WFSerializationType": "WFTextTokenAttachment"}
-def fields(*pairs): return {"Value": {"WFDictionaryFieldValueItems": [{"WFItemType": 0, "WFKey": text(k), "WFValue": v} for k, v in pairs]}, "WFSerializationType": "WFDictionaryFieldValue"}
-group, urls, post, msg = U(), U(), U(), U()
-MAC_APP = "com.evanche.arc-to-reader"
-actions = [
-    {"WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
-     "WFWorkflowActionParameters": {"GroupingIdentifier": group, "WFControlFlowMode": 0, "WFCondition": 101,
-        "WFInput": {"Type": "Variable", "Variable": {"Value": EXT, "WFSerializationType": "WFTextTokenAttachment"}}}},
-    {"WFWorkflowActionIdentifier": "is.workflow.actions.openapp",
-     "WFWorkflowActionParameters": {"WFAppIdentifier": MAC_APP, "WFSelectedApp": {"BundleIdentifier": MAC_APP, "Name": "Arc to Reader"}}},
-    {"WFWorkflowActionIdentifier": "is.workflow.actions.exit", "WFWorkflowActionParameters": {}},
-    {"WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
-     "WFWorkflowActionParameters": {"GroupingIdentifier": group, "WFControlFlowMode": 2, "UUID": U()}},
-    {"WFWorkflowActionIdentifier": "is.workflow.actions.detect.link",
-     "WFWorkflowActionParameters": {"UUID": urls, "WFInput": tok(EXT)}},
-    {"WFWorkflowActionIdentifier": "is.workflow.actions.downloadurl",
-     "WFWorkflowActionParameters": {"UUID": post, "WFURL": SAVE, "WFHTTPMethod": "POST",
-        "ShowHeaders": True, "WFHTTPHeaders": fields(("Authorization", text("Bearer " + key))),
-        # The server takes the first link in the text, so the raw input backs up Get URLs.
-        "WFHTTPBodyType": "JSON", "WFJSONValues": fields(("url", tok(out(urls, "URLs"), " ", EXT)))}},
-    {"WFWorkflowActionIdentifier": "is.workflow.actions.getvalueforkey",
-     "WFWorkflowActionParameters": {"UUID": msg, "WFGetDictionaryValueType": "Value", "WFDictionaryKey": "message", "WFInput": out_var(post, "Contents of URL")}},
-    {"WFWorkflowActionIdentifier": "is.workflow.actions.notification",
-     "WFWorkflowActionParameters": {"UUID": U(), "WFNotificationActionTitle": "Send to Reader", "WFNotificationActionBody": tok(out(msg, "Dictionary Value")), "WFNotificationActionSound": False}},
-]
-wf = {
-    "WFWorkflowClientVersion": "2607.0.2", "WFWorkflowMinimumClientVersion": 900, "WFWorkflowMinimumClientVersionString": "900",
+# Build the Send to Reader share-sheet shortcut (iPhone + Mac).
+# Sign the generated file with shortcuts sign --mode people-who-know-me.
+# Keep both files private because they contain the Reader Inbox key.
+import plistlib
+import sys
+import uuid
+from pathlib import Path
+
+if len(sys.argv) != 4:
+    sys.exit("usage: make-iphone-shortcut.py <reader_key file> <out.shortcut> https://<your-inbox>.vercel.app")
+
+key = Path(sys.argv[1]).read_text().strip()
+save_url = sys.argv[3].rstrip("/") + "/api/save"
+shortcut_input = {"Type": "ExtensionInput"}
+arc_app = "com.evanche.arc-to-reader"
+
+
+def uid():
+    return str(uuid.uuid4()).upper()
+
+
+def attachment(variable):
+    return {"Value": variable, "WFSerializationType": "WFTextTokenAttachment"}
+
+
+def token(value):
+    # A text field needs a text token wrapper even when it contains only a variable.
+    if isinstance(value, str):
+        string, ranges = value, {}
+    else:
+        string, ranges = "\ufffc", {"{0, 1}": value}
+    return {
+        "Value": {"string": string, "attachmentsByRange": ranges},
+        "WFSerializationType": "WFTextTokenString",
+    }
+
+
+def fields(values):
+    items = [
+        {"WFItemType": 0, "WFKey": token(name), "WFValue": token(value)}
+        for name, value in values.items()
+    ]
+    return {"Value": {"WFDictionaryFieldValueItems": items}, "WFSerializationType": "WFDictionaryFieldValue"}
+
+
+actions = []
+
+
+def add(name, **params):
+    actions.append({
+        "WFWorkflowActionIdentifier": "is.workflow.actions." + name,
+        "WFWorkflowActionParameters": params,
+    })
+
+
+def result(name, label, **params):
+    action_id = uid()
+    add(name, UUID=action_id, **params)
+    return {"Type": "ActionOutput", "OutputUUID": action_id, "OutputName": label}
+
+
+def start_if(variable, condition, **params):
+    group = uid()
+    add("conditional", GroupingIdentifier=group, WFControlFlowMode=0, WFCondition=condition,
+        WFInput={"Type": "Variable", "Variable": attachment(variable)}, **params)
+    return group
+
+
+def save(**values):
+    add("downloadurl", WFURL=save_url, WFHTTPMethod="POST", ShowHeaders=True,
+        WFHTTPHeaders=fields({"Authorization": "Bearer " + key}),
+        WFHTTPBodyType="JSON", WFJSONValues=fields(values))
+
+
+missing_input = start_if(shortcut_input, 101)
+add("openapp", WFAppIdentifier=arc_app, WFSelectedApp={"BundleIdentifier": arc_app, "Name": "Arc to Reader"})
+add("exit")
+add("conditional", GroupingIdentifier=missing_input, WFControlFlowMode=2)
+
+input_type = result("getitemtype", "Type", WFInput=attachment(shortcut_input))
+safari = start_if(input_type, 99, WFConditionalActionString=token("Safari"))
+selection, page_url, page_title = (
+    result("properties.safariwebpage", label,
+           WFContentItemPropertyName=label, WFInput=attachment(shortcut_input))
+    for label in ("Page Selection", "Page URL", "Name")
+)
+save(text=selection, url=page_url, title=page_title)
+add("conditional", GroupingIdentifier=safari, WFControlFlowMode=1)
+# Text is passed once, so a link inside a paragraph stays part of the selection.
+save(input=shortcut_input)
+response = result("conditional", "If Result", GroupingIdentifier=safari, WFControlFlowMode=2)
+message = result("getvalueforkey", "Dictionary Value", WFGetDictionaryValueType="Value",
+                 WFDictionaryKey="message", WFInput=attachment(response))
+add("notification", WFNotificationActionTitle="Send to Reader",
+    WFNotificationActionBody=token(message), WFNotificationActionSound=False)
+
+workflow = {
+    "WFWorkflowClientVersion": "2607.0.2",
+    "WFWorkflowMinimumClientVersion": 900,
+    "WFWorkflowMinimumClientVersionString": "900",
     "WFWorkflowIcon": {"WFWorkflowIconStartColor": 4292093695, "WFWorkflowIconGlyphNumber": 59446},
-    "WFWorkflowImportQuestions": [], "WFWorkflowTypes": ["ActionExtension"], "WFQuickActionSurfaces": [],
-    "WFWorkflowInputContentItemClasses": ["WFURLContentItem", "WFSafariWebPageContentItem", "WFStringContentItem"],
-    "WFWorkflowOutputContentItemClasses": [], "WFWorkflowHasShortcutInputVariables": True, "WFWorkflowActions": actions,
+    "WFWorkflowImportQuestions": [],
+    "WFWorkflowTypes": ["ActionExtension", "QuickActions"],
+    "WFQuickActionSurfaces": ["Services"],
+    "WFWorkflowInputContentItemClasses": [
+        "WFURLContentItem", "WFSafariWebPageContentItem", "WFStringContentItem", "WFRichTextContentItem",
+    ],
+    "WFWorkflowOutputContentItemClasses": [],
+    "WFWorkflowHasShortcutInputVariables": True,
+    "WFWorkflowActions": actions,
 }
-plistlib.dump(wf, open(sys.argv[2], "wb"), fmt=plistlib.FMT_BINARY)
+with Path(sys.argv[2]).open("wb") as output:
+    plistlib.dump(workflow, output, fmt=plistlib.FMT_BINARY)

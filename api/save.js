@@ -1,11 +1,13 @@
-// Save a link (or a page as the sender's browser saw it) to the reader inbox.
+// Save a link, a rendered page, or a text selection to the reader inbox.
 //
 //   GET  /api/save?k=KEY&url=...            (iPhone shortcut; &view=page for a tab)
 //   POST /api/save?k=KEY  form: url, html   (Mac bookmarklet; answers with a page)
 //   POST /api/save        JSON {url, html?} with Authorization: Bearer KEY
+//   POST /api/save        {input} (shared text or link) or {text, url?, title?, tags?}
 import { authorized, unauthorized } from '../lib/auth.js';
 import { convert } from '../lib/convert.js';
-import { saveArticle } from '../lib/store.js';
+import { createHighlight, standaloneHttpUrl } from '../lib/highlight.js';
+import { saveArticle, saveHighlight } from '../lib/store.js';
 import { escapeXml } from '../lib/xhtml.js';
 
 function page(title, message) {
@@ -22,10 +24,36 @@ async function readInput(request) {
   const type = request.headers.get('content-type') || '';
   if (type.includes('application/json')) {
     const body = await request.json();
-    return { url: body.url, html: body.html || null, form: false };
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('Expected a request object');
+    return { ...body, form: false };
   }
   const form = await request.formData();
-  return { url: form.get('url'), html: form.get('html') || null, form: true };
+  const fields = ['url', 'html', 'input', 'text', 'title'];
+  const body = { form: true };
+  for (const field of fields) {
+    if (form.has(field)) body[field] = form.get(field);
+  }
+  return body;
+}
+
+async function handleHighlight(input, text) {
+  let highlight;
+  try {
+    highlight = createHighlight({ text, url: input.url, title: input.title, tags: input.tags });
+  } catch (error) {
+    const message = error.message;
+    return input.form ? page('Not saved', message) : Response.json({ ok: false, message }, { status: 400 });
+  }
+
+  try {
+    await saveHighlight(highlight);
+    const message = 'Highlight saved for the reader';
+    return input.form ? page('Saved for the reader', message) : Response.json({ ok: true, message, id: highlight.id });
+  } catch {
+    console.error('Highlight storage write failed');
+    const message = 'Could not save the highlight. Try again.';
+    return input.form ? page('Not saved', message) : Response.json({ ok: false, message }, { status: 502 });
+  }
 }
 
 async function handle(request) {
@@ -36,10 +64,20 @@ async function handle(request) {
   } catch {
     return Response.json({ ok: false, message: 'Could not read the request' }, { status: 400 });
   }
-  // Shortcuts sometimes pass text with the link inside it; take the first URL.
-  const link = String(input.url || '').match(/https?:\/\/\S+/)?.[0];
+  if (Object.hasOwn(input, 'text')) {
+    const emptySelection = input.text == null || (typeof input.text === 'string' && !input.text.trim());
+    if (!emptySelection || !input.url) return handleHighlight(input, input.text);
+  }
+
+  let link;
+  if (Object.hasOwn(input, 'input')) {
+    link = typeof input.input === 'string' ? standaloneHttpUrl(input.input.trim()) : '';
+    if (!link) return handleHighlight(input, input.input);
+  } else {
+    // Older shortcuts can include the link in a share caption.
+    link = String(input.url || '').match(/https?:\/\/\S+/)?.[0];
+  }
   if (!link) {
-    console.log(`no link: ${request.method} ${request.headers.get('content-type') || '-'} url=${JSON.stringify(input.url)?.slice(0, 300)}`);
     const message = 'No link was sent';
     return input.form ? page('Not saved', message) : Response.json({ ok: false, message }, { status: 400 });
   }

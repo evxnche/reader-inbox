@@ -5,6 +5,7 @@
     "api/opds.js": { "maxDuration": 15 },
     "api/epub.js": { "maxDuration": 15 },
     "api/articles.js": { "maxDuration": 15 },
+    "api/highlights.js": { "maxDuration": 15 },
     "api/text.js": { "maxDuration": 15 }
   }
 }

@@ -15,8 +15,10 @@
   p, li { color: var(--fg); }
   .muted { color: var(--muted); }
   input { width:100%; font:inherit; padding:.6rem .7rem; border:1px solid var(--line); border-radius:8px; background:transparent; color:inherit; }
+  textarea { width:100%; min-height:7rem; font:inherit; padding:.6rem .7rem; border:1px solid var(--line); border-radius:8px; background:transparent; color:inherit; resize:vertical; }
   code, .field { font-family: ui-monospace, Menlo, monospace; font-size: .9em; background: var(--code); padding: .1em .35em; border-radius: 5px; word-break: break-all; }
   .bookmarklet { display:inline-block; margin:.4rem 0; padding:.55rem .9rem; border-radius:8px; background:var(--accent); color:#fff; text-decoration:none; font-weight:600; }
+  button.bookmarklet { font:inherit; border:0; cursor:pointer; }
   ol { padding-left: 1.3rem; }
   li { margin: .35rem 0; }
   section[hidden] { display:none; }
@@ -28,7 +30,7 @@
 <body>
 <main>
   <h1>Reader Inbox</h1>
-  <p class="muted">Send articles and X posts to the e-reader as clean e-books.</p>
+  <p class="muted">Send articles, X posts and highlights to your Xteink.</p>
 
   <h2>Your key</h2>
   <p class="muted">Stays in this browser only. It is the <code>READER_KEY</code> you were given.</p>
@@ -36,20 +38,27 @@
 
   <section id="setup" hidden>
     <h2>Mac: one-click button</h2>
-    <p>Drag this to your bookmarks bar. Click it on any article to send it, exactly as you see it (logged-in and paywalled pages included).</p>
+    <p>Drag this to your bookmarks bar. Select a passage before clicking to save a highlight. Click without a selection to save the page as an article.</p>
     <a class="bookmarklet" id="bookmarklet" href="#">Send to Reader</a>
 
-    <h2>iPhone: share sheet</h2>
+    <h2>iPhone and Mac share sheet</h2>
     <ol>
       <li>Open <b>Shortcuts</b>, tap <b>+</b>, name it <b>Send to Reader</b>.</li>
       <li>Tap the <b>ⓘ</b> and turn on <b>Show in Share Sheet</b>.</li>
       <li>Add the action <b>Get Contents of URL</b> with this URL:
         <div class="field" id="shortcutUrl"></div></li>
-      <li>In that action tap <b>Show More</b>: Method <b>POST</b>, Request Body <b>JSON</b>, add a <b>Text</b> field named <code>url</code> and set it to <b>Shortcut Input</b>.</li>
+      <li>Set Method to <b>POST</b> and Request Body to <b>JSON</b>. Add a <b>Text</b> field named <code>input</code> and set it to <b>Shortcut Input</b>.</li>
       <li>Add <b>Get Dictionary Value</b>: key <code>message</code>.</li>
       <li>Add <b>Show Notification</b> with the <b>Dictionary Value</b>.</li>
     </ol>
-    <p class="muted">Then in Safari, X or any app: Share → Send to Reader.</p>
+    <p class="muted">Select text in an app, then choose <b>Share → Send to Reader</b>. On Mac you can also enable <b>Use as Quick Action → Services Menu</b> in the shortcut’s details.</p>
+
+    <h2 id="paste-heading">Paste a highlight</h2>
+    <form id="pasteHighlight">
+      <textarea name="text" aria-labelledby="paste-heading" required></textarea>
+      <button class="bookmarklet">Send to Reader</button>
+      <span id="pasteStatus" role="status"></span>
+    </form>
 
     <h2>The reader</h2>
     <p>Settings → System → OPDS Servers → add:</p>
@@ -59,6 +68,7 @@
       <tr><td>Username</td><td><span class="field">reader</span></td></tr>
       <tr><td>Password</td><td>your key</td></tr>
     </table>
+    <p>Run <b>Get New</b>, then open <b>Highlights → Sent highlights</b>.</p>
   </section>
 </main>
 <script>
@@ -69,9 +79,46 @@
 
   function bookmarklet(key) {
     const save = `${origin}/api/save?k=${encodeURIComponent(key)}`;
-    // Posts the rendered page in a new tab. Sites whose security policy blocks
-    // that get the link sent instead, and the server fetches the page itself.
-    const src = `(()=>{const B=${JSON.stringify(save)},u=location.href;let d=0;const f=()=>{if(d)return;d=1;window.open(B+'&view=page&url='+encodeURIComponent(u),'_blank')};document.addEventListener('securitypolicyviolation',f,{once:true});try{const c=document.documentElement.cloneNode(true);c.querySelectorAll('script,style,noscript,iframe,svg,template,link').forEach(e=>e.remove());const m=document.createElement('form');m.method='POST';m.action=B;m.target='_blank';m.acceptCharset='utf-8';m.style.display='none';for(const[n,v]of[['url',u],['html','<!doctype html>'+c.outerHTML]]){const t=document.createElement('textarea');t.name=n;t.value=v;m.appendChild(t)}document.body.appendChild(m);m.submit();m.remove()}catch(e){f()}})()`;
+    const src = `(()=>{
+      const inbox = ${JSON.stringify(save)}, url = location.href;
+      const text = window.getSelection()?.toString().trim();
+      const fallback = () => {
+        if (text) alert('Copy the selection and paste it into Reader Inbox.');
+        else window.open(inbox + '&view=page&url=' + encodeURIComponent(url), '_blank');
+      };
+      const fields = { url };
+      if (text) {
+        fields.text = text;
+        fields.title = document.title;
+      } else {
+        const page = document.documentElement.cloneNode(true);
+        page.querySelectorAll('script,style,noscript,iframe,svg,template,link').forEach(node => node.remove());
+        fields.html = '<!doctype html>' + page.outerHTML;
+      }
+      const form = document.createElement('form');
+      form.method = 'POST';
+      form.action = inbox;
+      form.target = '_blank';
+      form.acceptCharset = 'utf-8';
+      form.hidden = true;
+      for (const [name, value] of Object.entries(fields)) {
+        const field = document.createElement('textarea');
+        field.name = name;
+        field.value = value;
+        form.appendChild(field);
+      }
+      document.addEventListener('securitypolicyviolation', event => {
+        if (event.effectiveDirective === 'form-action') fallback();
+      }, { once: true });
+      try {
+        document.body.appendChild(form);
+        form.submit();
+      } catch {
+        fallback();
+      } finally {
+        form.remove();
+      }
+    })()`;
     return 'javascript:' + encodeURIComponent(src);
   }
 
@@ -86,6 +133,29 @@
   }
   keyInput.value = stored();
   keyInput.addEventListener('input', render);
+  const pasteForm = document.getElementById('pasteHighlight');
+  pasteForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const status = document.getElementById('pasteStatus');
+    const button = pasteForm.querySelector('button');
+    const field = pasteForm.elements.text;
+    const text = field.value;
+    button.disabled = true;
+    status.textContent = 'Sending…';
+    try {
+      const response = await fetch('/api/save', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + keyInput.value.trim(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+      });
+      status.textContent = response.status === 401 ? 'Check your Reader Inbox key.' : (await response.json()).message;
+      if (response.ok && field.value === text) field.value = '';
+    } catch {
+      status.textContent = 'Could not send. Try again.';
+    } finally {
+      button.disabled = false;
+    }
+  });
   render();
 </script>
 </body>
