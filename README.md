@@ -3,7 +3,7 @@
 Send articles, X posts and selected passages to the Xteink reader.
 
 - `POST /api/save` — link (or a browser-rendered page) → Readability → greyscale-image EPUB → Upstash
-- `POST /api/save` with `{ "input": "shared text or URL" }` — one HTTP(S) URL saves an article and other text saves a highlight. Send `{ "text": "passage", "url": "source URL", "title": "source title", "tags": ["tag"] }` to save a highlight explicitly. The source fields and tags are optional.
+- `POST /api/save` with `{ "input": "shared text or URL" }` — one HTTP(S) URL saves an article and other text saves a web clip (if the first or last line is a standalone URL, it is pulled as the source link). Send `{ "text": "passage", "url": "source URL", "title": "...", "author": "...", "site": "...", "published": "...", "tags": ["tag"] }` explicitly; when a `url` is present without full metadata, the server automatically fetches the page's title, author, site name and date (and X posts via FxTwitter).
 - `GET /api/highlights` — authenticated NDJSON feed for Get New. The Inbox keeps the latest 300 highlights and the reader keeps its own copies.
 - `GET /api/opds` — the inbox as an OPDS catalog (Basic auth, password = `READER_KEY`)
 - `GET /api/epub?id=` — one article
@@ -22,8 +22,8 @@ iPhone and Mac use the same **Send to Reader** shortcut. Generate the updated fi
 from iCloud Drive. Select and share a passage to save it as a highlight. Sharing a webpage without a selection
 still saves the full article. On Mac, **Send to Reader** is also available as a Services Quick Action when the app
 offers selected text to Services. Apps that only offer Copy can use **Paste a highlight** on the Inbox setup page.
-Run **Get New** on the reader with compatible firmware, then open **Highlights → Sent highlights**. Long-press a
-sent passage to delete the local copy.
+Run **Get new** on the reader with compatible firmware, then tap the bookmark icon on Home (or **More → Web clips**). Long-press a
+web clip to delete the local copy.
 
 X links go through FxTwitter's public API (x.com pages are an empty shell without a login).
 

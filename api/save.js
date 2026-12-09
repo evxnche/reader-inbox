@@ -6,7 +6,7 @@
 //   POST /api/save        {input} (shared text or link) or {text, url?, title?, tags?}
 import { authorized, unauthorized } from '../lib/auth.js';
 import { convert } from '../lib/convert.js';
-import { createHighlight, standaloneHttpUrl } from '../lib/highlight.js';
+import { createHighlight, enrichHighlightMetadata, extractSourceLink, standaloneHttpUrl } from '../lib/highlight.js';
 import { saveArticle, saveHighlight } from '../lib/store.js';
 import { escapeXml } from '../lib/xhtml.js';
 
@@ -28,7 +28,7 @@ async function readInput(request) {
     return { ...body, form: false };
   }
   const form = await request.formData();
-  const fields = ['url', 'html', 'input', 'text', 'title'];
+  const fields = ['url', 'html', 'input', 'text', 'title', 'author', 'site', 'published'];
   const body = { form: true };
   for (const field of fields) {
     if (form.has(field)) body[field] = form.get(field);
@@ -36,10 +36,33 @@ async function readInput(request) {
   return body;
 }
 
-async function handleHighlight(input, text) {
+async function handleHighlight(input, rawText, { allowLinkExtract = false } = {}) {
+  let text = rawText;
+  let url = input.url;
+  if (allowLinkExtract && !url) {
+    const extracted = extractSourceLink(rawText);
+    text = extracted.text;
+    url = extracted.url;
+  }
+
   let highlight;
   try {
-    highlight = createHighlight({ text, url: input.url, title: input.title, tags: input.tags });
+    const meta = await enrichHighlightMetadata({
+      url,
+      title: input.title,
+      author: input.author,
+      site: input.site,
+      published: input.published,
+    });
+    highlight = createHighlight({
+      text,
+      url: meta.url,
+      title: meta.title,
+      author: meta.author,
+      site: meta.site,
+      published: meta.published,
+      tags: input.tags,
+    });
   } catch (error) {
     const message = error.message;
     return input.form ? page('Not saved', message) : Response.json({ ok: false, message }, { status: 400 });
@@ -47,11 +70,23 @@ async function handleHighlight(input, text) {
 
   try {
     await saveHighlight(highlight);
-    const message = 'Highlight saved for the reader';
-    return input.form ? page('Saved for the reader', message) : Response.json({ ok: true, message, id: highlight.id });
+    const label = highlight.title ? `"${highlight.title}"` : highlight.site;
+    const message = label ? `Saved web clip from ${label}` : 'Web clip saved for the reader';
+    return input.form
+      ? page('Saved for the reader', message)
+      : Response.json({
+          ok: true,
+          message,
+          id: highlight.id,
+          url: highlight.url,
+          title: highlight.title,
+          author: highlight.author,
+          site: highlight.site,
+          published: highlight.published,
+        });
   } catch {
     console.error('Highlight storage write failed');
-    const message = 'Could not save the highlight. Try again.';
+    const message = 'Could not save the web clip. Try again.';
     return input.form ? page('Not saved', message) : Response.json({ ok: false, message }, { status: 502 });
   }
 }
@@ -66,13 +101,13 @@ async function handle(request) {
   }
   if (Object.hasOwn(input, 'text')) {
     const emptySelection = input.text == null || (typeof input.text === 'string' && !input.text.trim());
-    if (!emptySelection || !input.url) return handleHighlight(input, input.text);
+    if (!emptySelection || !input.url) return handleHighlight(input, input.text, { allowLinkExtract: true });
   }
 
   let link;
   if (Object.hasOwn(input, 'input')) {
     link = typeof input.input === 'string' ? standaloneHttpUrl(input.input.trim()) : '';
-    if (!link) return handleHighlight(input, input.input);
+    if (!link) return handleHighlight(input, input.input, { allowLinkExtract: true });
   } else {
     // Older shortcuts can include the link in a share caption.
     link = String(input.url || '').match(/https?:\/\/\S+/)?.[0];

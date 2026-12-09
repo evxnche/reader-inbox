@@ -53,9 +53,10 @@
     </ol>
     <p class="muted">Select text in an app, then choose <b>Share → Send to Reader</b>. On Mac you can also enable <b>Use as Quick Action → Services Menu</b> in the shortcut’s details.</p>
 
-    <h2 id="paste-heading">Paste a highlight</h2>
+    <h2 id="paste-heading">Paste a web clip</h2>
     <form id="pasteHighlight">
-      <textarea name="text" aria-labelledby="paste-heading" required></textarea>
+      <input name="url" type="url" placeholder="Source link (optional — title &amp; author pulled automatically)" style="margin-bottom:.5rem">
+      <textarea name="text" aria-labelledby="paste-heading" placeholder="Selected passage" required></textarea>
       <button class="bookmarklet">Send to Reader</button>
       <span id="pasteStatus" role="status"></span>
     </form>
@@ -68,7 +69,7 @@
       <tr><td>Username</td><td><span class="field">reader</span></td></tr>
       <tr><td>Password</td><td>your key</td></tr>
     </table>
-    <p>Run <b>Get New</b>, then open <b>Highlights → Sent highlights</b>.</p>
+    <p>Run <b>Get new</b>, then tap the bookmark icon on Home (or <b>More → Web clips</b>).</p>
   </section>
 </main>
 <script>
@@ -88,8 +89,19 @@
       };
       const fields = { url };
       if (text) {
+        const meta = (...sels) => {
+          for (const s of sels) {
+            const el = document.querySelector(s);
+            const v = el && (el.getAttribute('content') || el.getAttribute('datetime') || el.textContent);
+            if (v && v.trim()) return v.trim();
+          }
+          return '';
+        };
         fields.text = text;
-        fields.title = document.title;
+        fields.title = meta('meta[property="og:title"]', 'meta[name="twitter:title"]') || document.title;
+        fields.site = meta('meta[property="og:site_name"]', 'meta[name="application-name"]') || location.hostname.replace(/^www\\./, '');
+        fields.author = meta('meta[name="author"]', 'meta[property="article:author"]', 'meta[name="twitter:creator"]', '[rel="author"]');
+        fields.published = meta('meta[property="article:published_time"]', 'meta[name="date"]', 'time[datetime]');
       } else {
         const page = document.documentElement.cloneNode(true);
         page.querySelectorAll('script,style,noscript,iframe,svg,template,link').forEach(node => node.remove());
@@ -139,17 +151,23 @@
     const status = document.getElementById('pasteStatus');
     const button = pasteForm.querySelector('button');
     const field = pasteForm.elements.text;
+    const urlField = pasteForm.elements.url;
     const text = field.value;
+    const url = urlField.value.trim();
     button.disabled = true;
     status.textContent = 'Sending…';
     try {
+      const payload = url ? { text, url } : { text };
       const response = await fetch('/api/save', {
         method: 'POST',
         headers: { 'Authorization': 'Bearer ' + keyInput.value.trim(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify(payload),
       });
       status.textContent = response.status === 401 ? 'Check your Reader Inbox key.' : (await response.json()).message;
-      if (response.ok && field.value === text) field.value = '';
+      if (response.ok && field.value === text) {
+        field.value = '';
+        urlField.value = '';
+      }
     } catch {
       status.textContent = 'Could not send. Try again.';
     } finally {
