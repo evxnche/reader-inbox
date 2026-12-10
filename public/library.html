@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Highlights</title>
+<style>
+  :root { --bg:#fbfaf7; --fg:#1b1b1b; --muted:#666; --line:#e2e0da; --accent:#1f4fd1; --mark:#fff0a8; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151515; --fg:#ececec; --muted:#a0a0a0; --line:#2c2c2c; --accent:#8fb0ff; --mark:#5a4d10; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:17px/1.55 -apple-system, system-ui, "Segoe UI", sans-serif; }
+  main { max-width: 42rem; margin: 0 auto; padding: 2.5rem 1rem 6rem; }
+  h1 { font-size: 1.6rem; margin: 0; }
+  header { display:flex; align-items:baseline; justify-content:space-between; gap:1rem; }
+  button, a { color: var(--accent); }
+  button { font:inherit; border:0; background:none; padding:.4rem 0; cursor:pointer; }
+  .muted { color: var(--muted); }
+  .bar { position:sticky; top:0; background:var(--bg); padding:.8rem 0; }
+  input { width:100%; font:inherit; padding:.6rem .7rem; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:inherit; }
+  section { margin-top: 2.2rem; }
+  h2 { font: 600 1.25rem/1.3 "Iowan Old Style", Charter, Georgia, serif; margin:0; text-wrap: balance; }
+  .source { color:var(--muted); font-size:.85rem; margin:.15rem 0 0; overflow-wrap:anywhere; }
+  blockquote { margin:0; padding:1rem 0; border-bottom:1px solid var(--line); font: 1.08rem/1.55 "Iowan Old Style", Charter, Georgia, serif; white-space:pre-wrap; overflow-wrap:anywhere; }
+  blockquote footer { font: .8rem/1.4 -apple-system, system-ui, sans-serif; color:var(--muted); margin-top:.35rem; }
+  mark { background:var(--mark); color:inherit; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Highlights</h1><button id="download" hidden>Download as Markdown</button></header>
+  <p class="muted" id="status">Loading…</p>
+  <div class="bar"><input id="search" type="search" placeholder="Search" aria-label="Search highlights" autocomplete="off"></div>
+  <div id="list"></div>
+</main>
+<script>
+  const list = document.getElementById('list');
+  const status = document.getElementById('status');
+  const search = document.getElementById('search');
+  const download = document.getElementById('download');
+  let key = '';
+  try { key = localStorage.getItem('readerKey') || ''; } catch {}
+  const load = (query = '') => fetch('/api/library' + query, { headers: { Authorization: 'Bearer ' + key } });
+
+  function el(tag, text, className) {
+    const node = document.createElement(tag);
+    if (text) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+
+  function marked(node, text, query) {
+    const at = query ? text.toLowerCase().indexOf(query) : -1;
+    if (at < 0) return node.append(text);
+    node.append(text.slice(0, at), el('mark', text.slice(at, at + query.length)), text.slice(at + query.length));
+  }
+
+  // One group per book, then one per source of web clips.
+  let groups = [];
+  function render() {
+    const query = search.value.trim().toLowerCase();
+    list.replaceChildren();
+    let shown = 0;
+    for (const group of groups) {
+      const whole = !query || `${group.title} ${group.author}`.toLowerCase().includes(query);
+      const items = group.items.filter((item) => whole || item.text.toLowerCase().includes(query));
+      if (!items.length) continue;
+      shown += items.length;
+      const section = el('section');
+      section.append(el('h2', group.title));
+      const source = el('p', group.author, 'source');
+      if (group.url) {
+        const link = el('a', new URL(group.url).hostname.replace(/^www\./, ''));
+        link.href = group.url;
+        source.append(group.author ? ' · ' : '', link);
+      }
+      if (source.childNodes.length) section.append(source);
+      for (const item of items) {
+        const quote = el('blockquote');
+        marked(quote, item.text, query);
+        if (item.where) quote.append(el('footer', item.where));
+        section.append(quote);
+      }
+      list.append(section);
+    }
+    status.textContent = shown ? `${shown} ${query ? 'found' : 'saved'}` : query ? 'Nothing found' : 'Nothing here yet. Run Get new on the reader.';
+  }
+
+  function group({ books, clips }) {
+    groups = books.map((book) => ({
+      ...book,
+      items: book.highlights.map((h) => ({ text: h.text, where: `${h.at}%` })),
+    }));
+    const sources = new Map();
+    for (const clip of clips) {
+      const id = clip.url || clip.title || 'Web clips';
+      if (!sources.has(id)) {
+        sources.set(id, { title: clip.title || clip.site || 'Web clips', author: clip.author, url: clip.url, items: [] });
+      }
+      const paper = clip.tags.includes('book') && clip.site.startsWith('p. ');
+      sources.get(id).items.push({ text: clip.text, where: paper ? clip.site : clip.published });
+    }
+    groups.push(...sources.values());
+  }
+
+  search.addEventListener('input', render);
+  download.addEventListener('click', async () => {
+    const link = el('a');
+    link.href = URL.createObjectURL(await (await load('?format=md')).blob());
+    link.download = 'highlights.md';
+    link.click();
+  });
+
+  (async () => {
+    const response = key ? await load() : { status: 401 };
+    if (response.status === 401) {
+      status.replaceChildren('Paste your key on the ', Object.assign(el('a', 'setup page'), { href: '/' }), ' first.');
+      return;
+    }
+    if (!response.ok) throw new Error();
+    group(await response.json());
+    download.hidden = false;
+    render();
+  })().catch(() => { status.textContent = 'Could not load. Try again.'; });
+</script>
+</body>
+</html>

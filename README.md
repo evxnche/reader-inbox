@@ -4,9 +4,13 @@ Send articles, X posts and selected passages to the Xteink reader.
 
 - `POST /api/save` — link (or a browser-rendered page) → Readability → greyscale-image EPUB → Upstash
 - `POST /api/save` with `{ "input": "shared text or URL" }` — one HTTP(S) URL saves an article and other text saves a web clip (if the first or last line is a standalone URL, it is pulled as the source link). Send `{ "text": "passage", "url": "source URL", "title": "...", "author": "...", "site": "...", "published": "...", "tags": ["tag"] }` explicitly; when a `url` is present without full metadata, the server automatically fetches the page's title, author, site name and date (and X posts via FxTwitter).
+- `POST /api/save` with `Content-Type: image/jpeg` (or png/webp) — a photo of a paper book page → its text as a web clip. Marked passages win over the whole page. When the book isn't clear the answer has `clip` and `guess`; send `{ "clip": ..., "book": "Title" }` to name it. Uses AI Gateway (free plan model in `lib/ocr.js`).
 - `GET /api/highlights` — authenticated NDJSON feed for Get New. The Inbox keeps the latest 300 highlights and the reader keeps its own copies.
 - `GET /api/opds` — the inbox as an OPDS catalog (Basic auth, password = `READER_KEY`)
 - `GET /api/epub?id=` — one article
+- `POST /api/epub?title=&author=&site=` — queue a ready-made EPUB (Sunday Mag uses this)
+- `PUT /api/library` — one book's highlights, sent by the reader during Get new. An empty list removes the book.
+- `GET /api/library` — all book highlights and web clips, `?format=md` for Markdown. `/library` is the searchable page.
 - `GET /api/articles` — JSON list, for the reader's Sync Articles
 - `GET /api/text?id=` — one article as plain paragraphs, for reading aloud (the Desk Pal glasses app)
 - `/` — setup page: Mac bookmarklet, iPhone shortcut, reader settings
@@ -40,7 +44,8 @@ Tests: `npm test`.
 ## Deploy your own
 
 Your own copy on your own Vercel and Upstash: nothing here points at anyone else's server once you follow these
-steps. No AI is used, so there's no AI Gateway to set up.
+steps. Only photos of book pages use AI: they go through Vercel AI Gateway with the project's own OIDC token, so
+there is no key to set up.
 
 1. **Fork and import.** Fork github.com/evxnche/reader-inbox, then Vercel → **Add New → Project** → import the
    fork. No build command; Vercel reads `vercel.json`.

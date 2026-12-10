@@ -4,10 +4,13 @@
 //   POST /api/save?k=KEY  form: url, html   (Mac bookmarklet; answers with a page)
 //   POST /api/save        JSON {url, html?} with Authorization: Bearer KEY
 //   POST /api/save        {input} (shared text or link) or {text, url?, title?, tags?}
+//   POST /api/save        Content-Type: image/*, a photo of a paper book page -> web clip
+//   POST /api/save        {clip, book} names the book of a photo that did not show it
 import { authorized, unauthorized } from '../lib/auth.js';
 import { convert } from '../lib/convert.js';
-import { createHighlight, enrichHighlightMetadata, extractSourceLink, standaloneHttpUrl } from '../lib/highlight.js';
-import { saveArticle, saveHighlight } from '../lib/store.js';
+import { createHighlight, enrichHighlightMetadata, extractSourceLink, splitPassage, standaloneHttpUrl } from '../lib/highlight.js';
+import { readPage } from '../lib/ocr.js';
+import { listHighlights, saveArticle, saveHighlight, setClipBook } from '../lib/store.js';
 import { escapeXml } from '../lib/xhtml.js';
 
 function page(title, message) {
@@ -91,14 +94,76 @@ async function handleHighlight(input, rawText, { allowLinkExtract = false } = {}
   }
 }
 
+// Consecutive photos usually come from the same book.
+async function recentBook() {
+  const last = (await listHighlights()).findLast((clip) => clip.tags.includes('book') && clip.title);
+  return last && Date.now() - last.savedAt < 7 * 24 * 3600 * 1000 ? last.title : '';
+}
+
+async function handlePhoto(request) {
+  const fail = (message, status) => Response.json({ ok: false, message }, { status });
+  let page;
+  try {
+    const token = request.headers.get('x-vercel-oidc-token') || process.env.VERCEL_OIDC_TOKEN;
+    page = await readPage(Buffer.from(await request.arrayBuffer()), token);
+  } catch (error) {
+    console.error(`photo failed: ${error.message}`);
+    return fail("Couldn't read the photo. Try again.", 502);
+  }
+  if (!page.text) return fail('No text found in the photo', 422);
+
+  // Saved last part first: the reader lists newest first, so they read in order.
+  const ids = [];
+  let guess = '';
+  try {
+    if (!page.book) guess = (await recentBook()) || page.guess;
+    for (const text of splitPassage(page.text).reverse()) {
+      const clip = createHighlight({
+        text,
+        title: page.book,
+        author: page.author,
+        site: page.page ? `p. ${page.page}` : 'Paper book',
+        tags: ['book'],
+      });
+      await saveHighlight(clip);
+      ids.push(clip.id);
+    }
+  } catch (error) {
+    console.error(`photo clip not stored: ${error.message}`);
+    return fail('Could not save the web clip. Try again.', 502);
+  }
+  const start = page.text.slice(0, 60).replace(/\s+/g, ' ');
+  return Response.json({
+    ok: true,
+    message: `Saved "${start}…"${page.book ? ` from ${page.book}` : ''}`,
+    // Only present when the book is unknown: the shortcut then asks for it.
+    ...(page.book ? {} : { clip: ids.join(','), guess }),
+  });
+}
+
+async function handleClipBook({ clip, book }) {
+  const ids = String(clip).split(',');
+  const title = typeof book === 'string' ? book.trim().slice(0, 100) : '';
+  if (!title) return Response.json({ ok: true, message: 'Saved without a book name' });
+  try {
+    const found = await setClipBook(ids, title);
+    return Response.json({ ok: found > 0, message: found ? `Saved to web clips from ${title}` : 'That clip is gone' });
+  } catch {
+    console.error('Clip book write failed');
+    return Response.json({ ok: false, message: 'Could not save the book name' }, { status: 502 });
+  }
+}
+
 async function handle(request) {
   if (!authorized(request)) return unauthorized();
+  if (/^image\//i.test(request.headers.get('content-type') || '')) return handlePhoto(request);
   let input;
   try {
     input = await readInput(request);
   } catch {
     return Response.json({ ok: false, message: 'Could not read the request' }, { status: 400 });
   }
+  if (Object.hasOwn(input, 'clip')) return handleClipBook(input);
   if (Object.hasOwn(input, 'text')) {
     const emptySelection = input.text == null || (typeof input.text === 'string' && !input.text.trim());
     if (!emptySelection || !input.url) return handleHighlight(input, input.text, { allowLinkExtract: true });
