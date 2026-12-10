@@ -1,0 +1,10 @@
+/* Loaded into every designed page. The screen has four tones, so use only these. */
+:root {
+  --ink: #000;
+  --dark: #555;
+  --light: #aaa;
+  --paper: #fff;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 446px; height: 748px; overflow: hidden; background: var(--paper); color: var(--ink); }
+img { display: block; object-fit: cover; }

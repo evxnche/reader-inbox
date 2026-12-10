@@ -37,6 +37,10 @@ LaunchAgent that every 15 minutes reads your bookmarks with [twikit](https://git
 `~/Library/Application Support/ReaderInbox/x_cookies.json`, no API fees) and saves new ones here.
 Log: `/tmp/xbookmarks.log`. twikit uses X's private web API, so it can break when X changes it.
 
+Sunday Mag is a weekly magazine made from the week's saves. `tools/sunday-mag/BRIEF.md` is the full instruction
+for a coding agent: it gathers the articles, writes and designs an issue, and sends it to the reader as an EPUB.
+It needs macOS fonts and Playwright's headless Chromium.
+
 Env: `READER_KEY`, plus `KV_REST_API_URL` / `KV_REST_API_TOKEN` from the Upstash integration (see `.env.example`).
 
 Tests: `npm test`.
