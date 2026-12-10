@@ -77,7 +77,46 @@ add("openapp", WFAppIdentifier=arc_app, WFSelectedApp={"BundleIdentifier": arc_a
 add("exit")
 add("conditional", GroupingIdentifier=missing_input, WFControlFlowMode=2)
 
+def notify(answer):
+    message = result("getvalueforkey", "Dictionary Value", WFGetDictionaryValueType="Value",
+                     WFDictionaryKey="message", WFInput=attachment(answer))
+    add("notification", WFNotificationActionTitle="Send to Reader",
+        WFNotificationActionBody=token(message), WFNotificationActionSound=False)
+
+
 input_type = result("getitemtype", "Type", WFInput=attachment(shortcut_input))
+
+# Photos of paper book pages: the inbox reads the text off them. It asks for the
+# book's name only when the page does not show it. JPEG at this size because the
+# inbox cannot read HEIC and takes 4.5 MB at most.
+image_type = result("text.match", "Matches", WFMatchTextPattern="image|photo|heic|jpe?g|png",
+                    WFMatchTextCaseSensitive=False, text=token(input_type))
+photos = start_if(image_type, 100)
+each = uid()
+add("repeat.each", GroupingIdentifier=each, WFControlFlowMode=0, WFInput=attachment(shortcut_input))
+small = result("image.resize", "Resized Image", WFImageResizeKey="Longest Edge", WFImageResizeLength="1800",
+               WFImage=attachment({"Type": "Variable", "VariableName": "Repeat Item"}))
+jpeg = result("image.convert", "Converted Image", WFImageFormat="JPEG", WFImageCompressionQuality=0.8,
+              WFImagePreserveMetadata=False, WFInput=attachment(small))
+read = result("downloadurl", "Contents of URL", WFURL=save_url, WFHTTPMethod="POST", ShowHeaders=True,
+              WFHTTPHeaders=fields({"Authorization": "Bearer " + key, "Content-Type": "image/jpeg"}),
+              WFHTTPBodyType="File", WFRequestVariable=attachment(jpeg))
+clip, guess = (
+    result("getvalueforkey", label, WFGetDictionaryValueType="Value", WFDictionaryKey=name,
+           WFInput=attachment(read))
+    for name, label in (("clip", "Clip"), ("guess", "Guess"))
+)
+unnamed = start_if(clip, 100)
+book = result("ask", "Provided Input", WFAskActionPrompt="Which book is this from?", WFInputType="Text",
+              WFAskActionDefaultAnswer=token(guess))
+save(clip=clip, book=book)
+add("conditional", GroupingIdentifier=unnamed, WFControlFlowMode=1)
+add("getvariable", WFVariable=attachment(read))
+notify(result("conditional", "If Result", GroupingIdentifier=unnamed, WFControlFlowMode=2))
+add("repeat.each", GroupingIdentifier=each, WFControlFlowMode=2)
+add("exit")
+add("conditional", GroupingIdentifier=photos, WFControlFlowMode=2)
+
 safari = start_if(input_type, 99, WFConditionalActionString=token("Safari"))
 selection, page_url, page_title = (
     result("properties.safariwebpage", label,
@@ -89,10 +128,7 @@ add("conditional", GroupingIdentifier=safari, WFControlFlowMode=1)
 # Text is passed once, so a link inside a paragraph stays part of the selection.
 save(input=shortcut_input)
 response = result("conditional", "If Result", GroupingIdentifier=safari, WFControlFlowMode=2)
-message = result("getvalueforkey", "Dictionary Value", WFGetDictionaryValueType="Value",
-                 WFDictionaryKey="message", WFInput=attachment(response))
-add("notification", WFNotificationActionTitle="Send to Reader",
-    WFNotificationActionBody=token(message), WFNotificationActionSound=False)
+notify(response)
 
 workflow = {
     "WFWorkflowClientVersion": "2607.0.2",
@@ -104,6 +140,7 @@ workflow = {
     "WFQuickActionSurfaces": ["Services"],
     "WFWorkflowInputContentItemClasses": [
         "WFURLContentItem", "WFSafariWebPageContentItem", "WFStringContentItem", "WFRichTextContentItem",
+        "WFImageContentItem", "WFPhotoMediaContentItem",
     ],
     "WFWorkflowOutputContentItemClasses": [],
     "WFWorkflowHasShortcutInputVariables": True,
