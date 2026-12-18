@@ -1,5 +1,6 @@
 // Collects the reading for the next Sunday Mag: every article saved since the
-// last issue (a week at most) with its text and pictures, and the new highlights.
+// last issue (a week at most) with its text and pictures, the new highlights,
+// and every web clip no issue has printed yet.
 //
 //   node gather.js   -> prints the new issue's folder, which holds source.json and images/
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -35,10 +36,29 @@ async function pictures(id) {
   return saved;
 }
 
-const previous = readdirSync(MAG_DIR)
+const issues = readdirSync(MAG_DIR)
   .filter((name) => /^\d{4}-\d\d-\d\d$/.test(name) && name < today)
-  .sort()
-  .map((name) => JSON.parse(readFileSync(join(MAG_DIR, name, 'source.json'), 'utf8')));
+  .sort();
+const previous = issues.map((name) => JSON.parse(readFileSync(join(MAG_DIR, name, 'source.json'), 'utf8')));
+
+// Letters and digits only, so a quote matches its printed copy whatever the
+// tags, entities and punctuation around it.
+const squash = (text) =>
+  text
+    .replace(/<[^>]*>|&[a-z]+;|&#\d+;/g, ' ')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '');
+function printedText(name) {
+  const issue = join(MAG_DIR, name);
+  const files = [
+    ...readdirSync(issue).filter((f) => f.endsWith('.html')),
+    ...readdirSync(join(issue, 'pages'))
+      .filter((f) => f.endsWith('.html'))
+      .map((f) => join('pages', f)),
+  ];
+  return files.map((f) => squash(readFileSync(join(issue, f), 'utf8'))).join(' ');
+}
+const printed = issues.map(printedText).join(' ');
 const gatheredAt = Date.now();
 const since = Math.max(gatheredAt - DAYS * 24 * 60 * 60 * 1000, previous.at(-1)?.gatheredAt ?? 0);
 const saved = (await json('/api/articles')).articles.filter((a) => a.savedAt >= since && a.site !== 'Sunday Mag');
@@ -51,10 +71,12 @@ for (const { id, title, author, site } of saved) {
 
 const seen = new Set(previous.flatMap((issue) => issue.allHighlights));
 const { books, clips } = await json('/api/library');
-const highlights = [
-  ...books.flatMap((b) => b.highlights.map((h) => ({ text: h.text, title: b.title, author: b.author }))),
-  ...clips.map((c) => ({ text: c.text, title: c.title, author: c.author })),
-];
+const bookHighlights = books.flatMap((b) =>
+  b.highlights.map((h) => ({ text: h.text, title: b.title, author: b.author })),
+);
+const clipList = clips.map((c) => ({ text: c.text, title: c.title, author: c.author, site: c.site, url: c.url }));
+const highlights = [...bookHighlights, ...clipList];
+const newClips = clipList.filter((c) => !printed.includes(squash(c.text).slice(0, 40)));
 
 writeFileSync(
   join(dir, 'source.json'),
@@ -64,11 +86,15 @@ writeFileSync(
       gatheredAt,
       issue: previous.length + 1,
       articles,
-      newHighlights: highlights.filter((h) => !seen.has(h.text)),
+      newHighlights: bookHighlights.filter((h) => !seen.has(h.text)),
+      newClips,
       allHighlights: highlights.map((h) => h.text),
     },
     null,
     1,
   ),
 );
-console.log(`${dir}\n${articles.length} articles, ${articles.reduce((n, a) => n + a.images.length, 0)} pictures`);
+console.log(
+  `${dir}\n${articles.length} articles, ${articles.reduce((n, a) => n + a.images.length, 0)} pictures, ` +
+    `${newClips.length} web clips`,
+);
