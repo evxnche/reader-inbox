@@ -9,8 +9,7 @@ Make the whole issue in one sitting, without asking them anything.
 Run these from the repo root.
 
 1. `node tools/sunday-mag/gather.js`. It prints the issue's folder. `source.json` there holds
-   the articles with their text and pictures, the new book highlights (`newHighlights`) and every
-   web clip no issue has printed yet (`newClips`); `images/` holds the pictures.
+   the articles with their text and pictures, and the new highlights; `images/` holds the pictures.
 2. Read `source.json` properly. Look at the pictures: make a contact sheet, then open the
    candidates at full size. A caption may only say what the picture or its article shows.
 3. Find the idea that ties the week together and name the issue after it.
@@ -55,10 +54,7 @@ About 14 to 18 designed pages and two written pieces:
 - a shorter piece of 250 to 400 words on one idea worth using
 - two or three picture stories
 - one chart page
-- "You underlined": four or five book highlights from `newHighlights`, none used in an earlier issue
-- "You clipped": every web clip in `newClips`, all of them, not a pick. Quote each exactly,
-  with its title or author when it has one. Spread them over two pages when one is too full.
-  Leave out test clips such as "Send to Reader setup check".
+- "You underlined": four or five highlights, none used in an earlier issue
 - "Worth the full read": three saved articles, with the author and the minutes each takes
 
 Skip saved posts that are ads, giveaways or growth tricks, unless they make a good story.
