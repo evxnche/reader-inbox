@@ -11,7 +11,7 @@ Send articles, X posts and selected passages to the Xteink reader.
 - `POST /api/epub?title=&author=&site=` — queue a ready-made EPUB (Sunday Mag uses this)
 - `PUT /api/library` — one book's highlights, sent by the reader during Get new. An empty list removes the book.
 - `GET /api/library` — all book highlights and web clips, `?format=md` for Markdown. `/library` is the searchable page.
-- `GET /api/articles` — JSON list, for the reader's Sync Articles
+- `GET /api/articles` — JSON list of the newest 100, for the reader's Sync Articles. `?since=<ms>` lists everything saved from then on (Sunday Mag uses this).
 - `GET /api/text?id=` — one article as plain paragraphs, for reading aloud (the Desk Pal glasses app)
 - `/` — setup page: Mac bookmarklet, iPhone shortcut, reader settings
 
@@ -54,7 +54,7 @@ there is no key to set up.
 1. **Fork and import.** Fork github.com/evxnche/reader-inbox, then Vercel → **Add New → Project** → import the
    fork. No build command; Vercel reads `vercel.json`.
 2. **Redis.** Project → **Storage** → **Upstash for Redis** (Marketplace) → free plan → connect it to the
-   project. That sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`. (The newest 300 articles are kept.)
+   project. That sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`. (The newest 300 articles are kept, and everything from the last week.)
 3. **Make the key.** `openssl rand -hex 24` → that's your `READER_KEY`. Add it under Project → Settings →
    Environment Variables (Production).
 4. **Deploy:** Deployments → **Redeploy** (env vars only apply to new deployments), or push to the fork.

@@ -5,6 +5,8 @@ import { POST as save } from '../api/save.js';
 import { GET as clips } from '../api/highlights.js';
 import { GET as library, PUT } from '../api/library.js';
 import { GET as epub, POST as upload } from '../api/epub.js';
+import { GET as articles } from '../api/articles.js';
+import { saveArticle } from '../lib/store.js';
 import { splitPassage } from '../lib/highlight.js';
 
 const inbox = 'https://reader-inbox.test';
@@ -32,13 +34,19 @@ function mockServices(t) {
       }
       case 'zrem': return args.filter((member) => zset.delete(member)).length;
       case 'zcard': return zset.size;
+      case 'zcount': return [...zset.values()].filter((score) => score >= args[0]).length;
       case 'zremrangebyrank': return 0;
       case 'zrange': {
-        const rows = args.includes('rev') ? sorted().reverse() : sorted();
+        if (args.includes('byscore')) {
+          return sorted().reverse().filter(([, score]) => score >= args[1]).map(([member]) => member);
+        }
+        const [start, stop] = args.map(Number);
+        const rows = (args.includes('rev') ? sorted().reverse() : sorted()).slice(start, stop + 1 || undefined);
         return args.includes('withscores') ? rows.flatMap(([m, s]) => [m, String(s)]) : rows.map(([m]) => m);
       }
       case 'set': strings[key] = args[0]; return 'OK';
       case 'get': return strings[key] ?? null;
+      case 'del': return [key, ...args].filter((k) => delete strings[k]).length;
       case 'mget': return [key, ...args].map((k) => strings[k] ?? null);
       case 'hset': hash.set(args[0], args[1]); return 1;
       case 'hget': return hash.get(args[0]) ?? null;
@@ -174,4 +182,35 @@ test('a ready-made EPUB can be queued and downloaded again', async (t) => {
   assert.equal(saved.ok, true);
   const back = await epub(new Request(`${inbox}/api/epub?id=${saved.id}`, { headers: auth }));
   assert.deepEqual(Buffer.from(await back.arrayBuffer()), file);
+});
+
+test('the reader gets the newest 100 articles and Sunday Mag gets the whole week', async (t) => {
+  mockServices(t);
+  const day = 24 * 60 * 60 * 1000;
+  const start = 1700000000000;
+  let now = start;
+  t.mock.method(Date, 'now', () => now);
+  const saveMany = async (name, count) => {
+    for (let i = 0; i < count; i++) await saveArticle({ id: `${name}-${i}`, title: name }, Buffer.from('epub'));
+  };
+  const ids = async (query = '') => {
+    const response = await articles(new Request(`${inbox}/api/articles${query}`, { headers: auth }));
+    return (await response.json()).articles.map((a) => a.id);
+  };
+
+  await saveMany('before', 5);
+  now = start + day;
+  await saveMany('monday', 200);
+  now = start + 5 * day;
+  await saveMany('friday', 150);
+  assert.equal((await ids()).length, 100);
+  const week = await ids(`?since=${start + day}`);
+  assert.equal(week.length, 350);
+  assert.equal(week[0].startsWith('friday'), true);
+  assert.equal(week.some((id) => id.startsWith('before')), false);
+
+  // Once they are more than a week old, only the newest 300 stay.
+  now = start + 13 * day;
+  await saveMany('later', 1);
+  assert.equal((await ids('?since=1')).length, 300);
 });

@@ -41,7 +41,7 @@ const previous = readdirSync(MAG_DIR)
   .map((name) => JSON.parse(readFileSync(join(MAG_DIR, name, 'source.json'), 'utf8')));
 const gatheredAt = Date.now();
 const since = Math.max(gatheredAt - DAYS * 24 * 60 * 60 * 1000, previous.at(-1)?.gatheredAt ?? 0);
-const saved = (await json('/api/articles')).articles.filter((a) => a.savedAt >= since && a.site !== 'Sunday Mag');
+const saved = (await json(`/api/articles?since=${since}`)).articles.filter((a) => a.site !== 'Sunday Mag');
 const articles = [];
 for (const { id, title, author, site } of saved) {
   const { paragraphs } = await json(`/api/text?id=${id}`);
